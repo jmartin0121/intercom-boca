@@ -1,5 +1,5 @@
 const columns='id,project,block,unit,type,issue,owner,next,blocker,validation,priority,due,steps,source,version,updated_at';
-const unitColumns='block,unit,findings,signage_ok,location_ok,location_detail,check_version,check_updated_at';
+const unitColumns='block,unit,findings,signage_ok,check_version,check_updated_at';
 const evColumns='id,case_id,at,actor_name,what,note,version';
 function checked(response){
  if(!response.error)return response.data;
@@ -25,9 +25,9 @@ export function usersApi(s){
   cases:()=>pages(()=>s.from('intercom_cases').select(columns).order('id')),
   units:()=>pages(()=>s.from('intercom_units').select(unitColumns).order('block').order('unit')),
   events:async (id=null)=>checked(await (id?s.from('intercom_events').select(evColumns).eq('case_id',id):s.from('intercom_events').select(evColumns)).order('id',{ascending:false}).limit(id?100:400))??[],
-  unitEvents:async(block,unit)=>checked(await s.from('intercom_unit_events').select('at,actor_name,signage_ok,location_ok,location_detail').eq('block',block).eq('unit',unit).order('id',{ascending:false}).limit(30))??[],
+  unitEvents:async(block,unit)=>checked(await s.from('intercom_unit_events').select('at,actor_name,signage_ok').eq('block',block).eq('unit',unit).order('id',{ascending:false}).limit(30))??[],
   saveUnit:async(block,unit,version,payload)=>{
-   const r=checked(await s.from('intercom_units').update(payload).eq('block',block).eq('unit',unit).eq('check_version',version).select(unitColumns).maybeSingle());
+   const r=checked(await s.from('intercom_units').update({signage_ok:payload.signage_ok}).eq('block',block).eq('unit',unit).eq('check_version',version).select(unitColumns).maybeSingle());
    if(!r)throw Error('Otra persona actualizó la ficha o ya no tienes permiso. Vuelve a abrirla.');
    return r;
   },

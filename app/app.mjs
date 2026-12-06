@@ -54,7 +54,7 @@ function logs(node,values,showPlace){node.replaceChildren();if(!values.length){n
 const viewControls=[['viewAll','all','Todos los casos'],['viewResolved','resolved','Resueltos'],['viewCorrect','correct','Correctos de origen'],['viewUnits','units','Apartamentos']];
 const statusLabel=x=>x==='Cerrado'?'Resuelto':x;
 const isCorrect=([,,findings])=>findings.length===1&&findings[0][0]==='Correcto';
-const unitLabel=(row)=>[row[3]?.signage_ok?'Señalización correcta':'Señalización pendiente',row[3]?.location_ok?'Ubicación verificada':'Ubicación pendiente'].join(' · ');
+const unitLabel=(row)=>row[3]?.signage_ok?'Señalización correcta':'Señalización pendiente';
 const lookupUnit=(b,u)=>SOURCE.find(x=>x[0]===b&&x[1]===u);
 function render(){
  options('projectFilter',[...records.map(r=>r.project),...(SOURCE.length?[PROJECT]:[])]);
@@ -68,8 +68,8 @@ function render(){
  $('sourceUnits').replaceChildren(...origins.map(([x,y,z])=>el('p',x+' / '+y+' · '+z.map(a=>a[0]).join(' + '))));
  const vis=records.filter(r=>(!p||p===r.project)&&(!b||b===r.block)&&(!s||s===state(r))&&(!q||clean([r.project,r.block,r.unit,r.issue,r.type,r.owner,r.next].join(' ')).includes(q)));
  const correct=origins.filter(isCorrect);
- const complete=origins.filter(([, , , a])=>a?.signage_ok&&a?.location_ok).length;
- $('unitOverview').textContent='Verificación de apartamentos: '+fmt(complete)+' de '+fmt(origins.length)+' con ambos hitos completos.';
+ const complete=origins.filter(([, , , a])=>a?.signage_ok).length;
+ $('unitOverview').textContent='Señalización correcta: '+fmt(complete)+' de '+fmt(origins.length)+' apartamentos.';
  const selectedCase=records.find(r=>r.id===editId);
  if($('caseDialog').open&&selectedCase)syncCaseUnit(selectedCase);
  const tc=new Map();for(const r of vis)if(state(r)!=='Cerrado')tc.set(r.type,(tc.get(r.type)??0)+1);
@@ -89,7 +89,7 @@ function render(){
  const listing=$('caseList');listing.replaceChildren();
  if(caseView==='correct'||caseView==='units'){
   const listedUnits=caseView==='correct'?correct:origins;
-  $('viewNote').textContent=caseView==='correct'?'Apartamentos sin falla en el levantamiento original. No cuentan como reparaciones resueltas, pero sí requieren verificar señalización y ubicación.':'Fichas del levantamiento, incluidas las que figuraban correctas. Cada apartamento tiene sus propios hitos.';
+  $('viewNote').textContent=caseView==='correct'?'Apartamentos sin falla en el levantamiento original. No cuentan como reparaciones resueltas, pero sí requieren verificar la señalización.':'Fichas del levantamiento, incluidas las que figuraban correctas. Cada apartamento tiene su propio hito de señalización.';
   $('count').textContent=fmt(listedUnits.length)+' apartamentos';
   $('more').hidden=listedUnits.length<=shown;
   $('more').textContent='Mostrar más apartamentos';
@@ -156,8 +156,8 @@ function syncCaseUnit(r){
 }
 let unitEditing=null;
 const unitForm=$('unitForm');
-const unitUi=()=>{const e=unitForm.elements;$('unitProgress').textContent=(Number(e.signage_ok.checked)+Number(e.location_ok.checked))+'/2 hitos';e.location_detail.required=e.location_ok.checked&&canEdit();};
-for(const k of ['signage_ok','location_ok'])unitForm.elements[k].onchange=unitUi;
+const unitUi=()=>{$('unitProgress').textContent=unitForm.elements.signage_ok.checked?'Señalización correcta':'Señalización pendiente';};
+unitForm.elements.signage_ok.onchange=unitUi;
 $('closeUnit').onclick=()=>$('unitDialog').close();
 async function openUnit(row){
  const [b,u,,a]=row,e=unitForm.elements;
@@ -165,22 +165,21 @@ async function openUnit(row){
  unitEditing=a;
  $('unitHeading').textContent='Hitos del apartamento '+b+' / '+u;
  $('unitError').textContent='';$('unitTimeline').replaceChildren(el('li','Cargando historial…','empty'));
- e.signage_ok.checked=a.signage_ok;e.location_ok.checked=a.location_ok;e.location_detail.value=a.location_detail??'';
- e.signage_ok.disabled=!canEdit();e.location_ok.disabled=!canEdit();e.location_detail.readOnly=!canEdit();
+ e.signage_ok.checked=a.signage_ok;
+ e.signage_ok.disabled=!canEdit();
  unitForm.querySelector('button[type=submit]').hidden=!canEdit();unitUi();$('unitDialog').showModal();
- try{const events=await api.unitEvents(b,u);if(unitEditing===a&&$('unitDialog').open)logs($('unitTimeline'),events.map(x=>({at:x.at,what:'Verificación por '+x.actor_name,note:unitLabel([,,,x])+(x.location_detail?' · '+x.location_detail:'')})),false)}
+ try{const events=await api.unitEvents(b,u);if(unitEditing===a&&$('unitDialog').open)logs($('unitTimeline'),events.map(x=>({at:x.at,what:'Verificación por '+x.actor_name,note:unitLabel([,,,x])})),false)}
  catch{if(unitEditing===a&&$('unitDialog').open) $('unitTimeline').replaceChildren(el('li','No se pudo recuperar el historial.','empty'))}
 }
 unitForm.onsubmit=async event=>{
  event.preventDefault();if(!unitEditing||!canEdit())return;
  const a=unitEditing,e=unitForm.elements,btn=unitForm.querySelector('button[type=submit]');btn.disabled=true;$('unitError').textContent='';
  try{
-  const payload={signage_ok:e.signage_ok.checked,location_ok:e.location_ok.checked,location_detail:text(e.location_detail.value,300)};
-  if(payload.location_ok&&!payload.location_detail)throw Error('Indica la ubicación para marcarla como verificada.');
+  const payload={signage_ok:e.signage_ok.checked};
   if(Object.keys(payload).every(k=>payload[k]===a[k])){$('unitDialog').close();return}
   const saved=await api.saveUnit(a.block,a.unit,a.check_version,payload);
   SOURCE=SOURCE.map(x=>x[0]===saved.block&&x[1]===saved.unit?[saved.block,saved.unit,saved.findings,saved]:x);
-  $('unitDialog').close();render();feedback('Hitos del apartamento guardados.');
+  $('unitDialog').close();render();feedback('Señalización del apartamento guardada.');
   refresh().catch(()=>connection('Datos sin confirmar'));
  }catch(err){$('unitError').textContent=err.message}
  finally{btn.disabled=false}
