@@ -20,6 +20,7 @@ const validStamp=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT/.test(s)&&Number.isF
 const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Santo_Domingo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const dateTime=v=>new Intl.DateTimeFormat('es-DO',{dateStyle:'short',timeStyle:'short',timeZone:'America/Santo_Domingo'}).format(new Date(v));
 const fmt=n=>new Intl.NumberFormat('es-DO').format(n), now=()=>new Date().toISOString();
+let caseView="all";
 let records=[], editId=null, editRevision=null, activeRole=null, shown=18, channel=null, refreshTimer, generation=0, request=0;
 const canEdit=()=>activeRole==='admin'||activeRole==='tecnico';
 const connection=(v)=>{$('connection').textContent=v};
@@ -50,10 +51,13 @@ function meter(p){const m=el('div',null,'meter');m.setAttribute('role','progress
 function logs(node,values,showPlace){node.replaceChildren();if(!values.length){node.append(el('li','Sin actividad registrada.','empty'));return}
  for(const v of values){const li=el('li');li.append(el('strong',v.what),el('small',dateTime(v.at)+(showPlace?' · '+v.place:'')));if(v.note)li.append(el('p',v.note));node.append(li)}
 }
+const viewControls=[['viewAll','all','Todos los casos'],['viewResolved','resolved','Resueltos'],['viewCorrect','correct','Correctos de origen']];
+const statusLabel=x=>x==='Cerrado'?'Resuelto':x;
+const isCorrect=([,,findings])=>findings.length===1&&findings[0][0]==='Correcto';
 function render(){
  options('projectFilter',[...records.map(r=>r.project),...(SOURCE.length?[PROJECT]:[])]);
  const p=$('projectFilter').value;
- options('blockFilter',records.filter(r=>!p||r.project===p).map(r=>r.block));
+ options('blockFilter',[...records.filter(r=>!p||r.project===p).map(r=>r.block),...((!p||p===PROJECT)?SOURCE.map(([block])=>block):[])]);
  const b=$('blockFilter').value,s=$('stateFilter').value,q=clean($('search').value);
  const origins=(!p||p===PROJECT)?SOURCE.filter(([bl,u,fs])=>(!b||bl===b)&&(!q||clean([PROJECT,bl,u,...fs.flat()].join(' ')).includes(q))):[];
  const sourceCounts=[['Apartamentos listados',origins.length],['Correctos en el Word',0],['Solo sin respuesta',0],['Con falla reportada',0],['Sin diagnóstico',0]];
@@ -61,34 +65,50 @@ function render(){
  $('sourceStats').replaceChildren(...sourceCounts.map(([k,v])=>{const d=el('div');d.append(el('small',k),el('strong',fmt(v)));return d}));
  $('sourceUnits').replaceChildren(...origins.map(([x,y,z])=>el('p',x+' / '+y+' · '+z.map(a=>a[0]).join(' + '))));
  const vis=records.filter(r=>(!p||p===r.project)&&(!b||b===r.block)&&(!s||s===state(r))&&(!q||clean([r.project,r.block,r.unit,r.issue,r.type,r.owner,r.next].join(' ')).includes(q)));
+ const correct=origins.filter(isCorrect);
  const tc=new Map();for(const r of vis)if(state(r)!=='Cerrado')tc.set(r.type,(tc.get(r.type)??0)+1);
- $('typesCounts').replaceChildren(...[...tc.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'es')).map(([t,n])=>{const v=el('button',t+': '+n);v.onclick=()=>{$('search').value=t;shown=18;render()};return v}));
+ $('typesCounts').replaceChildren(...[...tc.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'es')).map(([t,n])=>{const v=el('button',t+': '+n);v.onclick=()=>{caseView='all';$('search').value=t;shown=18;render()};return v}));
  if(!tc.size)$('typesCounts').append(el('small','Sin casos abiertos en esta vista.'));
  const cut=today(), closed=vis.filter(r=>state(r)==='Cerrado').length, blocked=vis.filter(r=>state(r)==='Bloqueado').length, late=vis.filter(r=>overdue(r,cut)).length;
- const stats=[['Avance por hitos',vis.length?percent(vis)+'%':'—'],['Casos visibles',fmt(vis.length)],['Cerrados',fmt(closed)],['Bloqueados',fmt(blocked)],['Vencidos',fmt(late)]];
+ const stats=[['Avance por hitos',vis.length?percent(vis)+'%':'—'],['Casos visibles',fmt(vis.length)],['Casos resueltos',fmt(closed)],['Bloqueados',fmt(blocked)],['Vencidos',fmt(late)]];
  $('stats').replaceChildren(...stats.map(([k,n],i)=>{const d=el('div',null,'stat'+((i===3||i===4)&&n!=='0'?' alert':''));d.append(el('small',k),el('strong',n));return d}));
- $('breakdown').replaceChildren(...states.map(x=>{const button=el('button',x+': '+fmt(vis.filter(r=>state(r)===x).length));button.onclick=()=>{$('stateFilter').value=s===x?'':x;render()};button.setAttribute('aria-pressed',String(s===x));return button}));
+ $('breakdown').replaceChildren(...states.map(x=>{const button=el('button',statusLabel(x)+': '+fmt(vis.filter(r=>state(r)===x).length));button.onclick=()=>{caseView='all';shown=18;$('stateFilter').value=s===x?'':x;render()};button.setAttribute('aria-pressed',String(s===x));return button}));
  const g=new Map();for(const r of vis){const k=JSON.stringify([r.project,r.block]);if(!g.has(k))g.set(k,[]);g.get(k).push(r)}
  $('blocks').replaceChildren();if(!g.size)$('blocks').append(el('p','Aún no hay bloques en esta vista.','empty'));
- for(const rs of [...g.values()].sort((a,b)=>(a[0].project+a[0].block).localeCompare(b[0].project+b[0].block,'es',{numeric:true}))){const r=rs[0],n=percent(rs), done=rs.filter(x=>state(x)==='Cerrado').length, d=el('div',null,'block'), btn=el('button',r.block+' · '+r.project+' ('+done+'/'+rs.length+' cerrados)');
+ for(const rs of [...g.values()].sort((a,b)=>(a[0].project+a[0].block).localeCompare(b[0].project+b[0].block,'es',{numeric:true}))){const r=rs[0],n=percent(rs), done=rs.filter(x=>state(x)==='Cerrado').length, d=el('div',null,'block'), btn=el('button',r.block+' · '+r.project+' ('+done+'/'+rs.length+' resueltos)');
  btn.onclick=()=>{$('projectFilter').value=r.project;render();$('blockFilter').value=r.block;render()};d.append(btn,meter(n),el('b',n+'%'));$('blocks').append(d)}
  logs($('activity'),vis.flatMap(r=>r.log.map(x=>({...x,place:r.block+' / '+r.unit}))).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,4),true);
- $('count').textContent=fmt(vis.length)+' de '+fmt(records.length);
- $('caseList').replaceChildren();if(!vis.length)$('caseList').append(el('p',records.length?'Ningún caso coincide con los filtros.':'No hay casos cargados en esta cuenta.','empty'));
- const sorted=vis.slice().sort((a,b)=>Number(state(a)==='Cerrado')-Number(state(b)==='Cerrado')||Number(overdue(b,cut))-Number(overdue(a,cut))||priorities.indexOf(b.priority)-priorities.indexOf(a.priority)||Date.parse(b.updated)-Date.parse(a.updated));
+ const counts={all:vis.length,resolved:closed,correct:correct.length};
+ for(const [id,key,label] of viewControls){const button=$(id);button.textContent=label+' ('+fmt(counts[key])+')';button.setAttribute('aria-pressed',String(caseView===key))}
+ const listing=$('caseList');listing.replaceChildren();
+ if(caseView==='correct'){
+  $('viewNote').textContent='Apartamentos que ya figuraban sin falla en el levantamiento original. No cuentan como reparaciones resueltas.';
+  $('count').textContent=fmt(correct.length)+' apartamentos';
+  $('more').hidden=correct.length<=shown;
+  $('more').textContent='Mostrar más apartamentos';
+  if(!correct.length)listing.append(el('p','No hay apartamentos correctos que coincidan con los filtros.','empty'));
+  for(const [b,u] of correct.slice(0,shown)){const row=el('article',null,'case source-row');row.append(el('strong',b+' / '+u),el('span','Correcto de origen','tag'));listing.append(row)}
+  return;
+ }
+ const listed=caseView==='resolved'?vis.filter(r=>state(r)==='Cerrado'):vis;
+ $('viewNote').textContent=caseView==='resolved'?'Casos con cierre verificado. Puedes abrirlos para ver la validación y el historial.':'El listado conserva los casos abiertos y los resueltos.';
+ $('count').textContent=fmt(listed.length)+' de '+fmt(records.length)+' casos';
+ $('more').textContent='Mostrar más casos';
+ if(!listed.length)listing.append(el('p',caseView==='resolved'?'No hay casos con cierre verificado que coincidan con los filtros.':records.length?'Ningún caso coincide con los filtros.':'No hay casos cargados en esta cuenta.','empty'));
+ const sorted=listed.slice().sort((a,b)=>Number(state(a)==='Cerrado')-Number(state(b)==='Cerrado')||Number(overdue(b,cut))-Number(overdue(a,cut))||priorities.indexOf(b.priority)-priorities.indexOf(a.priority)||Date.parse(b.updated)-Date.parse(a.updated));
  $('more').hidden=sorted.length<=shown;
  for(const r of sorted.slice(0,shown)){
  const d=el('article',null,'case'), a=el('div'), c=el('div'), e=el('div'), st=state(r), n=percent([r]);
  a.append(el('strong',r.block+' / '+r.unit+' · '+r.type),el('small',r.project),el('p',r.issue));
  c.append(el('small',r.owner||'Sin asignar'),el('small',(r.blocker?'Bloqueo: '+r.blocker:r.next?'Siguiente: '+r.next:'Sin próxima acción')+(r.due?' · '+r.due:'')));
- e.append(el('span',st,'tag '+(st==='Bloqueado'||overdue(r,cut)?'warn':st==='Pendiente'?'dim':'')),meter(n),el('small',String(n)+'% · '+progress(r)+'/'+flow.length+' hitos'+(overdue(r,cut)?' · Vencido':'')));
+ e.append(el('span',statusLabel(st),'tag '+(st==='Bloqueado'||overdue(r,cut)?'warn':st==='Pendiente'?'dim':'')),meter(n),el('small',String(n)+'% · '+progress(r)+'/'+flow.length+' hitos'+(overdue(r,cut)?' · Vencido':'')));
  const btn=el('button','Ver caso');btn.setAttribute('aria-label','Ver caso '+r.block+' '+r.unit+' '+r.type);btn.onclick=()=>openCase(r);d.append(a,c,e,btn);$('caseList').append(d)
  }
 }
 $('more').onclick=()=>{shown+=18;render()};
-for(const id of ['search','projectFilter','blockFilter','stateFilter'])$(id).addEventListener(id==='search'?'input':'change',()=>{if(id==='projectFilter')$('blockFilter').value='';shown=18;render()});
-$('reset').onclick=()=>{$('more').onclick=()=>{shown+=18;render()};
-for(const id of ['search','projectFilter','blockFilter','stateFilter'])$(id).value='';render()};
+for(const [id,key] of viewControls)$(id).onclick=()=>{caseView=key;shown=18;$('stateFilter').value='';render()};
+for(const id of ['search','projectFilter','blockFilter','stateFilter'])$(id).addEventListener(id==='search'?'input':'change',()=>{if(id==='projectFilter')$('blockFilter').value='';if(id==='stateFilter')caseView='all';shown=18;render()});
+$('reset').onclick=()=>{caseView='all';shown=18;for(const id of ['search','projectFilter','blockFilter','stateFilter'])$(id).value='';render()};
 const form=$('caseForm');
 const controls=flow.map((k,i)=>{const l=el('label',null,'check'),cb=el('input');cb.type='checkbox';cb.dataset.index=i;l.append(cb,el('span',k));$('checklist').append(l);cb.onchange=caseSummary;return cb});
 for(const k of ['validation','blocker','type'])form.elements[k].addEventListener('input',caseSummary);
@@ -144,7 +164,7 @@ $('files').onclick=()=>{$('importInfo').textContent='';$('filesDialog').showModa
 $('closeFiles').onclick=()=>$('filesDialog').close();
 $('exportCsv').onclick=()=>{
  const headers=[...schema.map(([x])=>x),'Estado','Avance (%)','Actualizado','Fuente'];
- const rows=records.map(r=>[...schema.map(([,k])=>r[k]),state(r),percent([r]),r.updated,r.source]);
+ const rows=records.map(r=>[...schema.map(([,k])=>r[k]),statusLabel(state(r)),percent([r]),r.updated,r.source]);
  download('Casos_Intercom_'+today()+'.csv','\uFEFF'+[headers,...rows].map(rowCSV).join('\r\n'),'text/csv;charset=utf-8');
 };
 $('backup').onclick=async()=>{
@@ -169,7 +189,7 @@ async function refresh(){
  render();
 }
 function setSignedOut(){
- generation++;activeRole=null;clearTimeout(refreshTimer);if(channel){supa.removeChannel(channel);channel=null}
+ generation++;activeRole=null;caseView='all';shown=18;clearTimeout(refreshTimer);if(channel){supa.removeChannel(channel);channel=null}
  records=[];SOURCE=[];render();$('desk').hidden=true;$('entry').hidden=false;
  for(const d of ['caseDialog','filesDialog'])if($(d).open)$(d).close();
  connection('Sin sesión');
