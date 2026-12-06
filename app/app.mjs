@@ -51,9 +51,11 @@ function meter(p){const m=el('div',null,'meter');m.setAttribute('role','progress
 function logs(node,values,showPlace){node.replaceChildren();if(!values.length){node.append(el('li','Sin actividad registrada.','empty'));return}
  for(const v of values){const li=el('li');li.append(el('strong',v.what),el('small',dateTime(v.at)+(showPlace?' · '+v.place:'')));if(v.note)li.append(el('p',v.note));node.append(li)}
 }
-const viewControls=[['viewAll','all','Todos los casos'],['viewResolved','resolved','Resueltos'],['viewCorrect','correct','Correctos de origen']];
+const viewControls=[['viewAll','all','Todos los casos'],['viewResolved','resolved','Resueltos'],['viewCorrect','correct','Correctos de origen'],['viewUnits','units','Apartamentos']];
 const statusLabel=x=>x==='Cerrado'?'Resuelto':x;
 const isCorrect=([,,findings])=>findings.length===1&&findings[0][0]==='Correcto';
+const unitLabel=(row)=>[row[3]?.signage_ok?'Señalización correcta':'Señalización pendiente',row[3]?.location_ok?'Ubicación verificada':'Ubicación pendiente'].join(' · ');
+const lookupUnit=(b,u)=>SOURCE.find(x=>x[0]===b&&x[1]===u);
 function render(){
  options('projectFilter',[...records.map(r=>r.project),...(SOURCE.length?[PROJECT]:[])]);
  const p=$('projectFilter').value;
@@ -66,6 +68,10 @@ function render(){
  $('sourceUnits').replaceChildren(...origins.map(([x,y,z])=>el('p',x+' / '+y+' · '+z.map(a=>a[0]).join(' + '))));
  const vis=records.filter(r=>(!p||p===r.project)&&(!b||b===r.block)&&(!s||s===state(r))&&(!q||clean([r.project,r.block,r.unit,r.issue,r.type,r.owner,r.next].join(' ')).includes(q)));
  const correct=origins.filter(isCorrect);
+ const complete=origins.filter(([, , , a])=>a?.signage_ok&&a?.location_ok).length;
+ $('unitOverview').textContent='Verificación de apartamentos: '+fmt(complete)+' de '+fmt(origins.length)+' con ambos hitos completos.';
+ const selectedCase=records.find(r=>r.id===editId);
+ if($('caseDialog').open&&selectedCase)syncCaseUnit(selectedCase);
  const tc=new Map();for(const r of vis)if(state(r)!=='Cerrado')tc.set(r.type,(tc.get(r.type)??0)+1);
  $('typesCounts').replaceChildren(...[...tc.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'es')).map(([t,n])=>{const v=el('button',t+': '+n);v.onclick=()=>{caseView='all';$('search').value=t;shown=18;render()};return v}));
  if(!tc.size)$('typesCounts').append(el('small','Sin casos abiertos en esta vista.'));
@@ -78,16 +84,23 @@ function render(){
  for(const rs of [...g.values()].sort((a,b)=>(a[0].project+a[0].block).localeCompare(b[0].project+b[0].block,'es',{numeric:true}))){const r=rs[0],n=percent(rs), done=rs.filter(x=>state(x)==='Cerrado').length, d=el('div',null,'block'), btn=el('button',r.block+' · '+r.project+' ('+done+'/'+rs.length+' resueltos)');
  btn.onclick=()=>{$('projectFilter').value=r.project;render();$('blockFilter').value=r.block;render()};d.append(btn,meter(n),el('b',n+'%'));$('blocks').append(d)}
  logs($('activity'),vis.flatMap(r=>r.log.map(x=>({...x,place:r.block+' / '+r.unit}))).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,4),true);
- const counts={all:vis.length,resolved:closed,correct:correct.length};
+ const counts={all:vis.length,resolved:closed,correct:correct.length,units:origins.length};
  for(const [id,key,label] of viewControls){const button=$(id);button.textContent=label+' ('+fmt(counts[key])+')';button.setAttribute('aria-pressed',String(caseView===key))}
  const listing=$('caseList');listing.replaceChildren();
- if(caseView==='correct'){
-  $('viewNote').textContent='Apartamentos que ya figuraban sin falla en el levantamiento original. No cuentan como reparaciones resueltas.';
-  $('count').textContent=fmt(correct.length)+' apartamentos';
-  $('more').hidden=correct.length<=shown;
+ if(caseView==='correct'||caseView==='units'){
+  const listedUnits=caseView==='correct'?correct:origins;
+  $('viewNote').textContent=caseView==='correct'?'Apartamentos sin falla en el levantamiento original. No cuentan como reparaciones resueltas, pero sí requieren verificar señalización y ubicación.':'Fichas del levantamiento, incluidas las que figuraban correctas. Cada apartamento tiene sus propios hitos.';
+  $('count').textContent=fmt(listedUnits.length)+' apartamentos';
+  $('more').hidden=listedUnits.length<=shown;
   $('more').textContent='Mostrar más apartamentos';
-  if(!correct.length)listing.append(el('p','No hay apartamentos correctos que coincidan con los filtros.','empty'));
-  for(const [b,u] of correct.slice(0,shown)){const row=el('article',null,'case source-row');row.append(el('strong',b+' / '+u),el('span','Correcto de origen','tag'));listing.append(row)}
+  if(!listedUnits.length)listing.append(el('p','No hay apartamentos que coincidan con los filtros.','empty'));
+  for(const row of listedUnits.slice(0,shown)){
+   const [b,u]=row, card=el('article',null,'case source-row'), info=el('div'), actions=el('div',null,'unit-actions');
+   info.append(el('strong',b+' / '+u),el('small',unitLabel(row)));
+   if(isCorrect(row))actions.append(el('span','Correcto de origen','tag'));
+   const button=el('button','Ver hitos');button.type='button';button.setAttribute('aria-label','Ver hitos de '+b+' '+u);button.onclick=()=>openUnit(row);
+   actions.append(button);card.append(info,actions);listing.append(card);
+  }
   return;
  }
  const listed=caseView==='resolved'?vis.filter(r=>state(r)==='Cerrado'):vis;
@@ -131,10 +144,47 @@ async function openCase(r){
  form.elements.due.value=r?.due??'';form.elements.priority.value=r?.priority??'Normal';
  controls.forEach((x,i)=>{x.checked=Boolean(r?.steps[i])});caseSummary();
  logs($('timeline'),(r?.log??[]).slice(-30).reverse(),false);$('timelineTitle').hidden=!r;$('timeline').hidden=!r;
- $('caseDialog').showModal();
+ syncCaseUnit(r);$('caseDialog').showModal();
  if(r)try{const events=await api.events(r.id);if(editId===r.id&&$('caseDialog').open)logs($('timeline'),events.map(x=>({at:x.at,what:x.what+' · '+x.actor_name,note:x.note})),false)}catch{
  if(editId===r.id&&$('caseDialog').open)$('timeline').append(el('li','No se pudo recuperar el historial completo.'));}
 }
+function syncCaseUnit(r){
+ const row=r&&lookupUnit(r.block,r.unit);
+ $('caseUnitStatus').textContent=row?unitLabel(row):'Esta ficha no está vinculada a un apartamento del levantamiento.';
+ $('caseUnitButton').disabled=!row;
+ $('caseUnitButton').onclick=row?()=>openUnit(row):null;
+}
+let unitEditing=null;
+const unitForm=$('unitForm');
+const unitUi=()=>{const e=unitForm.elements;$('unitProgress').textContent=(Number(e.signage_ok.checked)+Number(e.location_ok.checked))+'/2 hitos';e.location_detail.required=e.location_ok.checked&&canEdit();};
+for(const k of ['signage_ok','location_ok'])unitForm.elements[k].onchange=unitUi;
+$('closeUnit').onclick=()=>$('unitDialog').close();
+async function openUnit(row){
+ const [b,u,,a]=row,e=unitForm.elements;
+ if(!a)return;
+ unitEditing=a;
+ $('unitHeading').textContent='Hitos del apartamento '+b+' / '+u;
+ $('unitError').textContent='';$('unitTimeline').replaceChildren(el('li','Cargando historial…','empty'));
+ e.signage_ok.checked=a.signage_ok;e.location_ok.checked=a.location_ok;e.location_detail.value=a.location_detail??'';
+ e.signage_ok.disabled=!canEdit();e.location_ok.disabled=!canEdit();e.location_detail.readOnly=!canEdit();
+ unitForm.querySelector('button[type=submit]').hidden=!canEdit();unitUi();$('unitDialog').showModal();
+ try{const events=await api.unitEvents(b,u);if(unitEditing===a&&$('unitDialog').open)logs($('unitTimeline'),events.map(x=>({at:x.at,what:'Verificación por '+x.actor_name,note:unitLabel([,,,x])+(x.location_detail?' · '+x.location_detail:'')})),false)}
+ catch{if(unitEditing===a&&$('unitDialog').open) $('unitTimeline').replaceChildren(el('li','No se pudo recuperar el historial.','empty'))}
+}
+unitForm.onsubmit=async event=>{
+ event.preventDefault();if(!unitEditing||!canEdit())return;
+ const a=unitEditing,e=unitForm.elements,btn=unitForm.querySelector('button[type=submit]');btn.disabled=true;$('unitError').textContent='';
+ try{
+  const payload={signage_ok:e.signage_ok.checked,location_ok:e.location_ok.checked,location_detail:text(e.location_detail.value,300)};
+  if(payload.location_ok&&!payload.location_detail)throw Error('Indica la ubicación para marcarla como verificada.');
+  if(Object.keys(payload).every(k=>payload[k]===a[k])){$('unitDialog').close();return}
+  const saved=await api.saveUnit(a.block,a.unit,a.check_version,payload);
+  SOURCE=SOURCE.map(x=>x[0]===saved.block&&x[1]===saved.unit?[saved.block,saved.unit,saved.findings,saved]:x);
+  $('unitDialog').close();render();feedback('Hitos del apartamento guardados.');
+  refresh().catch(()=>connection('Datos sin confirmar'));
+ }catch(err){$('unitError').textContent=err.message}
+ finally{btn.disabled=false}
+};
 $('new').onclick=()=>openCase(null);$('closeCase').onclick=()=>$('caseDialog').close();
 form.onsubmit=async e=>{
  e.preventDefault();if(!canEdit())return;$('caseError').textContent='';
@@ -184,14 +234,14 @@ async function refresh(){
   if(!grouped.has(x.case_id))grouped.set(x.case_id,[]);
   grouped.get(x.case_id).push({at:x.at,what:x.what+' · '+x.actor_name,note:x.note});
  }
- SOURCE=rawUnits.map(x=>[x.block,x.unit,x.findings]);
+ SOURCE=rawUnits.map(x=>[x.block,x.unit,x.findings,x]);
  records=rawCases.map(x=>sanitize({...x,log:grouped.get(x.id)??[]})).filter(Boolean);
  render();
 }
 function setSignedOut(){
  generation++;activeRole=null;caseView='all';shown=18;clearTimeout(refreshTimer);if(channel){supa.removeChannel(channel);channel=null}
  records=[];SOURCE=[];render();$('desk').hidden=true;$('entry').hidden=false;
- for(const d of ['caseDialog','filesDialog'])if($(d).open)$(d).close();
+ for(const d of ['unitDialog','caseDialog','filesDialog'])if($(d).open)$(d).close();
  connection('Sin sesión');
 }
 async function openSession(session){
@@ -207,9 +257,9 @@ async function openSession(session){
  $('loginError').textContent='';await refresh();
  if(mine!==generation)return;
  $('desk').hidden=false;$('entry').hidden=true;
- channel=supa.channel('intercom-notifications').on('postgres_changes',{event:'INSERT',schema:'public',table:'intercom_events'},()=>{
-  clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(()=>connection('Datos sin confirmar')),150);
- }).subscribe(s=>{
+ const onUpdate=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refresh().catch(()=>connection('Datos sin confirmar')),150)};
+ channel=supa.channel('intercom-notifications').on('postgres_changes',{event:'INSERT',schema:'public',table:'intercom_events'},onUpdate)
+ .on('postgres_changes',{event:'INSERT',schema:'public',table:'intercom_unit_events'},onUpdate).subscribe(s=>{
   if(mine!==generation)return;
   if(s==='SUBSCRIBED'){connection('En vivo');refresh().catch(()=>connection('Datos sin confirmar'))}
   if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'||s==='CLOSED')connection('Reconectando');

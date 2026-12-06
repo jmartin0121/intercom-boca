@@ -5,7 +5,7 @@ Piloto multiusuario. GitHub recibe el código; Supabase, los registros privados;
 ## Preparación privada
 
 1. Crear un proyecto Supabase exclusivo. Revisar el costo real primero y no contratar sin autorización.
-2. Ejecutar por separado en ese proyecto `database/01-esquema.sql`, la carga privada `02-carga-privada.sql` (carpeta hermana Datos_privados), y `database/03-backup.sql`. No guardar la carga en GitHub. Antes de habilitar acceso, concilia el conteo con el levantamiento autorizado y verifica que no se hayan marcado cierres no documentados.
+2. Ejecutar por separado en ese proyecto `database/01-esquema.sql`, la carga privada `02-carga-privada.sql` (carpeta hermana Datos_privados), y `database/03-backup.sql`. Después, aplica `database/04-hitos-apartamento.sql` para agregar los hitos de señalización y ubicación. No guardar la carga en GitHub. Antes de habilitar acceso, concilia el conteo con el levantamiento autorizado y verifica que no se hayan marcado cierres no documentados.
 3. Desactivar registros públicos y sesiones anónimas en Auth. Crear solamente usuarios autorizados. Para vincularlos, desde el SQL Editor, ejecutar una instrucción como esta con el UUID verificado que muestra Auth; asignar `admin`, `tecnico` o `consulta` según corresponda, sin compartir contraseñas por chat:
 
 ```sql

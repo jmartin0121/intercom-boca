@@ -55,4 +55,23 @@ assert.equal(await val("select jsonb_array_length(public.intercom_backup()->'cas
 assert.equal(await val("select jsonb_array_length(public.intercom_backup()->'units') v"),24);
 assert.equal(await val("select jsonb_array_length(public.intercom_backup()->'events') v"),16);
 console.log('OK: 24 unidades, 12 casos, carga idempotente, permiso por rol, hitos/cierre/reapertura, bitácora, control de versión, respaldo atómico y tabla Realtime.');
+await context(null);
+await run(await sql('04-hitos-apartamento.sql'));
+assert.equal(await val('select count(*)::int v from public.intercom_units where not signage_ok and not location_ok'),24);
+assert.equal(await val("select count(*)::int v from pg_publication_tables where pubname='supabase_realtime' and tablename='intercom_unit_events'"),1);
+await context('anon');await assert.rejects(db.query('select count(*) from public.intercom_unit_events'),/permission denied/);
+await context('stranger');assert.equal(await val('select count(*)::int v from public.intercom_unit_events'),0);
+await context('consulta');
+assert.equal(await val("with x as(update public.intercom_units set signage_ok=true where block='QA' and unit='24' returning unit) select count(*)::int v from x"),0);
+await context('tecnico');
+await assert.rejects(db.query("update public.intercom_units set location_ok=true where block='QA' and unit='24'"),/check constraint/);
+await assert.rejects(db.query("update public.intercom_units set findings='[]' where block='QA' and unit='24'"),/permission denied/);
+await run("update public.intercom_units set signage_ok=true where block='QA' and unit='24'");
+assert.equal(await val("select check_version v from public.intercom_units where block='QA' and unit='24'"),2);
+await run("update public.intercom_units set location_ok=true,location_detail='Muro del recibidor' where block='QA' and unit='24'");
+assert.equal(await val("select count(*)::int v from public.intercom_unit_events where block='QA' and unit='24' and actor_name='QA tecnico'"),2);
+assert.equal(await val('select count(*)::int v from public.intercom_cases'),13);
+await context('admin');
+assert.equal(await val("select jsonb_array_length(public.intercom_backup()->'unit_events') v"),2);
+console.log('OK: los 24 apartamentos reciben dos hitos; validación, privacidad, auditoría, Realtime y respaldo comprobados.');
 }finally{await db.close()}
