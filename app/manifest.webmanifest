@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "Intercom",
+  "short_name": "Intercom",
+  "description": "Seguimiento de intercom.",
+  "lang": "es-DO",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0c302a",
+  "background_color": "#f3f5f2",
+  "icons": [
+    {
+      "src": "icons/intercom-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/intercom-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/intercom-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

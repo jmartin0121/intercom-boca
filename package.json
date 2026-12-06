@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "esbuild": "0.28.2"
+  },
+  "name": "intercom-boca",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/db.mjs"
+  },
+  "private": true
+}
